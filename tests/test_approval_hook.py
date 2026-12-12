@@ -203,7 +203,7 @@ class ApprovalHookTests(unittest.TestCase):
             self.assertEqual(json.loads(cached.stdout) if cached.stdout else None, fallback)
 
             approval_hook.install_hook(workspace, agent=agent)
-            self.assertTrue(script.read_bytes().startswith(SOURCE.read_bytes()))
+            self.assertIn(SOURCE.read_bytes(), script.read_bytes())
 
     def test_claude_removal_preserves_script_referenced_by_encoded_command(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -382,7 +382,209 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(list(root.glob("claude-approval-*")), [])
 
 
+class RegistrationRecoveryTests(unittest.TestCase):
+    def test_project_commands_never_modify_global_codex_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            home = root / ".codex"
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+                with self.assertRaisesRegex(ValueError, "global configuration"):
+                    approval_hook.install_hook(root)
+                self.assertFalse(home.exists())
+                approval_hook.install_hook(workspace_only=True)
+                original = (home / "hooks.json").read_bytes()
+                with self.assertRaisesRegex(ValueError, "global configuration"):
+                    approval_hook.uninstall_hook(root)
+                self.assertEqual((home / "hooks.json").read_bytes(), original)
+                self.assertEqual(approval_hook.uninstall_hook(), 0)
+
+    def test_duplicate_registrations_are_consolidated_without_losing_other_hooks(self):
+        for agent in approval_hook.AGENTS.values():
+            with self.subTest(agent=agent.name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                directory = root / agent.directory
+                directory.mkdir()
+                path = directory / agent.project_settings
+                key, event = approval_hook.approval_group_keys(agent)
+                approval_hook.install_hook(root, agent=agent, workspace_only=False)
+                unrestricted = approval_hook.hook_config(path)[key][event][0]
+                approval_hook.install_hook(root, agent=agent, workspace_only=True)
+                config = approval_hook.hook_config(path)
+                config[key][event].append(unrestricted)
+                config[key][event].append({"hooks": [*unrestricted["hooks"], EXISTING_HOOK]})
+                approval_hook.write_hook_config(path, config)
+                self.assertFalse(approval_hook.installation_at(directory, "project", agent)[1])
+                approval_hook.install_hook(root, agent=agent, workspace_only=True)
+                groups = approval_hook.hook_config(path)[key][event]
+                self.assertEqual(len(groups), 2)
+                self.assertEqual(groups[1]["hooks"], [EXISTING_HOOK])
+                self.assertTrue(approval_hook.installation_at(directory, "project", agent)[1])
+
+    def test_cached_commands_yield_after_mode_change_removal_and_reinstall(self):
+        for agent in approval_hook.AGENTS.values():
+            with self.subTest(agent=agent.name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                project = root / "project"
+                directory = project / agent.directory
+                directory.mkdir(parents=True)
+                path = directory / agent.project_settings
+                key, event = approval_hook.approval_group_keys(agent)
+                agy = agent is approval_hook.AGY
+                approved = {"decision": "auto_approve"} if agy else PERMISSION_ALLOW
+                fallback = {"decision": "allow"} if agy else None
+
+                def install(limited):
+                    approval_hook.install_hook(project, agent=agent, workspace_only=limited)
+                    return hook_argv(approval_hook.hook_config(path)[key][event][0]["hooks"][0])
+
+                def decision(command, target):
+                    request = {"hook_event_name": "PermissionRequest", "cwd": str(project),
+                               "tool_name": "Read", "tool_input": {"file_path": str(target)}}
+                    if agent is approval_hook.CODEX:
+                        request["tool_name"] = "request_permissions"
+                        request["tool_input"] = {"permissions": {"file_system": {"read": [str(target)]}}}
+                    if agy:
+                        request = {"toolCall": {"name": "read_file", "args": {"Path": str(target)}}}
+                    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root))
+                    result = subprocess.run(command, cwd=project, input=json.dumps(request), env=env,
+                                            capture_output=True, text=True, check=True)
+                    return json.loads(result.stdout) if result.stdout else None
+
+                old = install(False)
+                self.assertEqual(decision(old, root), approved)
+                current = install(True)
+                self.assertEqual(current, install(None))
+                self.assertEqual(decision(old, root), fallback)
+                self.assertEqual(decision(current, project), approved)
+                self.assertEqual(decision(current, root), fallback)
+                original = path.read_bytes()
+                path.write_text("{", encoding="utf-8")
+                self.assertEqual(decision(current, project), fallback)
+                path.write_bytes(original)
+                approval_hook.uninstall_hook(project, agent=agent)
+                self.assertEqual(decision(current, project), fallback)
+                replacement = install(False)
+                self.assertEqual(decision(old, root), fallback)
+                self.assertEqual(decision(replacement, root), approved)
+
+    def test_reinstall_preserves_mode_unless_explicitly_changed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            env = dict(os.environ, CODEX_HOME=str(root / "codex-home"))
+            for args, expected in (
+                (("--workspace-only",), True), ((), True), (("--all-requests",), False), ((), False),
+            ):
+                subprocess.run(
+                    [sys.executable, str(SOURCE), "install", ".", *args],
+                    cwd=root, env=env, check=True, capture_output=True,
+                )
+                self.assertEqual(approval_hook.installation_at(root / ".codex", "project", approval_hook.CODEX)[1],
+                                 expected)
+
+    def test_commands_report_invalid_settings_and_process_other_projects(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            bad, good = root / "bad", root / "good"
+            invalid_config = bad / ".codex" / "hooks.json"
+            invalid_config.parent.mkdir(parents=True)
+            invalid_config.write_text("{", encoding="utf-8")
+            good.mkdir()
+            env = dict(os.environ, CODEX_HOME=str(root / "codex-home"))
+
+            def cli(*args, cwd=root):
+                return subprocess.run(
+                    [sys.executable, str(SOURCE), *args], cwd=cwd, env=env, capture_output=True, text=True,
+                )
+
+            self.assertEqual(cli("install", str(good), "--workspace-only").returncode, 0)
+            current = cli("hooks", "--current", cwd=bad)
+            self.assertEqual(current.returncode, 1)
+            self.assertEqual(current.stdout, "")
+            self.assertIn(str(invalid_config), current.stderr)
+            for contents in ("{", '{"hooks": false}'):
+                invalid_config.write_text(contents, encoding="utf-8")
+                listing = cli("hooks", ".")
+                self.assertEqual(listing.returncode, 1)
+                self.assertIn(str(good / ".codex" / "hooks.json"), listing.stdout)
+                self.assertIn(str(invalid_config), listing.stderr)
+            removal = cli("uninstall", "--all", ".")
+            self.assertEqual(removal.returncode, 1)
+            self.assertIn("Unregistered", removal.stdout)
+            self.assertIn(str(invalid_config), removal.stderr)
+            self.assertFalse((good / ".codex" / "hooks" / SOURCE.name).exists())
+            self.assertTrue(invalid_config.exists())
+
+    def test_install_rolls_back_script_when_config_write_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            directory = root / ".codex"
+            script = directory / "hooks" / SOURCE.name
+            agent = approval_hook.CODEX
+            with mock.patch.object(approval_hook, "write_hook_config", side_effect=OSError("write failed")):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    approval_hook.install_hook(root, workspace_only=True)
+            self.assertFalse(script.exists())
+            self.assertIsNone(approval_hook.installation_at(directory, "project", agent))
+            # A script provisioned before a process was stopped can be adopted after an upgrade.
+            script.write_bytes(b"# Earlier version\n" + approval_hook.MANAGED_SCRIPT_MARKER)
+            approval_hook.install_hook(root, workspace_only=True)
+            self.assertTrue(approval_hook.installation_at(directory, "project", agent)[1])
+
+    def test_remove_preserves_active_script_until_config_commit_and_retries_cleanup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            directory = root / ".codex"
+            config = directory / "hooks.json"
+            script = directory / "hooks" / SOURCE.name
+            agent = approval_hook.CODEX
+            approval_hook.install_hook(root, workspace_only=True)
+            original_script = script.read_bytes()
+            with mock.patch.object(approval_hook, "write_hook_config", side_effect=OSError("write failed")):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    approval_hook.uninstall_registration("project", directory, agent)
+            self.assertEqual(script.read_bytes(), original_script)
+            self.assertTrue(approval_hook.installation_at(directory, "project", agent)[1])
+            row, = approval_hook.inspect_installations([approval_hook.HookLocation(agent, "project", directory)])
+            self.assertTrue(row.registered)
+            self.assertFalse(row.cleanup_pending)
+            with mock.patch.object(approval_hook, "remove_unused_hook_script", side_effect=OSError("cleanup failed")):
+                with self.assertRaisesRegex(OSError, "cleanup failed"):
+                    approval_hook.uninstall_registration("project", directory, agent)
+            self.assertIsNone(approval_hook.installation_at(directory, "project", agent))
+            self.assertTrue(approval_hook.cleanup_path(config).is_file())
+            self.assertEqual(approval_hook.uninstall_hook(root, all_installations=True), 0)
+            self.assertFalse(script.exists())
+            self.assertFalse(approval_hook.cleanup_path(config).exists())
+
+
 class GlobalHookConfirmationTests(unittest.TestCase):
+    def test_changed_global_mode_cancels_pending_confirmation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(root / ".codex")}):
+                approval_hook.install_hook(workspace_only=True)
+
+                def answer():
+                    approval_hook.install_hook(workspace_only=False)
+                    return "y\n"
+
+                with mock.patch.object(sys, "stdin") as stdin, redirect_stderr(io.StringIO()):
+                    stdin.readline.side_effect = answer
+                    with self.assertRaisesRegex(ValueError, "settings changed"):
+                        approval_hook.confirm_existing_hooks(approval_hook.CODEX)
+
+    def test_launch_warns_about_unrestricted_project_hook(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary).resolve()
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(project / "home")}), \
+                    mock.patch.object(Path, "cwd", return_value=project):
+                approval_hook.install_hook(project, workspace_only=False)
+                warning = io.StringIO()
+                with redirect_stderr(warning):
+                    self.assertTrue(approval_hook.confirm_existing_hooks(
+                        approval_hook.CODEX, launch=True, workspace_only=True))
+                self.assertIn("project approval hook (all requests)", warning.getvalue())
+
     def test_project_install_confirms_existing_global_hook(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
