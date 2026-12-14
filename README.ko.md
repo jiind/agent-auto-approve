@@ -4,6 +4,8 @@
 
 `agent-auto-approve`는 Codex CLI, Claude Code, Antigravity CLI의 도구 승인 훅을 관리하는 터미널 앱과 Python CLI입니다. 프로젝트별 또는 전역으로 등록할 수 있습니다. Codex와 Claude Code는 새 세션 하나에 적용할 수도 있습니다.
 
+![Codex, Claude Code, Antigravity CLI의 활성·일시정지된 훅 목록에서 design-system 프로젝트의 Codex 훅을 선택한 화면](docs/images/hooks.png)
+
 ## 설치
 
 CLI는 Python 3.8 이상에서 실행됩니다. 아래 두 설치 방법은 모두 `uv`를 사용합니다. [`uv` 설치 방법](https://docs.astral.sh/uv/getting-started/installation/)
