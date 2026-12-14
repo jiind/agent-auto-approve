@@ -21,7 +21,7 @@ uv tool install agent-auto-approve
 Download the wheel (`.whl`) from the release's **Assets**. Run the command below in your download directory and substitute the filename if you downloaded a different version. [GitHub Releases](https://github.com/jiind/agent-auto-approve/releases/latest)
 
 ```sh
-uv tool install ./agent_auto_approve-0.1.3-py3-none-any.whl
+uv tool install ./agent_auto_approve-0.2.0-py3-none-any.whl
 ```
 
 Check that the CLI runs after installation.
