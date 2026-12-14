@@ -4,6 +4,8 @@
 
 `agent-auto-approve` is a terminal app and Python CLI for managing tool approval hooks for Codex CLI, Claude Code, and Antigravity CLI. You can register hooks for a project or for your user account. With Codex and Claude Code, you can also apply a hook to a single new session.
 
+![Active and paused hooks for Codex, Claude Code, and Antigravity CLI in the terminal, with the design-system project selected.](https://raw.githubusercontent.com/jiind/agent-auto-approve/main/docs/images/hooks.png)
+
 ## Installation
 
 The CLI requires Python 3.8 or later. Both installation methods use `uv`. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
