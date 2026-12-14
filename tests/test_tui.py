@@ -48,7 +48,11 @@ class TerminalFlowTests(unittest.TestCase):
 
             async def press(keys, done):
                 pipe.send_text(keys)
-                for _ in range(300):
+                # Short sleeps can finish early on Windows. Give the terminal
+                # time to distinguish a standalone Esc from a key sequence.
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 3
+                while loop.time() < deadline:
                     if isinstance(done, str):
                         # Tab traversal needs the dialog's focusable controls in the rendered layout.
                         if ui.dialog and ui.dialog.title == done and f"| {done} |" in screen_text(ui):
@@ -299,7 +303,7 @@ class TerminalFlowTests(unittest.TestCase):
             self.assertIn("● Claude Code", screen_text(ui))
             await press("\x1b", "Add hook")
             await press("\r", "Register hook")
-            self.assertIn("~/service", screen_text(ui))
+            self.assertIn(str(Path("~") / "service"), screen_text(ui))
             await press("\r", "Apply hook settings")
             await press("\r", lambda: not ui.working)
             self.assertFalse(list(root.rglob("settings.local.json")))
@@ -449,19 +453,29 @@ class TerminalFlowTests(unittest.TestCase):
             hooks.install_hook(report=lambda _: None)
             await press("r", lambda: not ui.scanning and "h History" in screen_text(ui))
             row = ui.rows[0]
+            # Keep wrapping independent of the runner's temporary directory.
+            short_project = Path(root.anchor) / "demo"
+            long_project = short_project / "team-service-production" / "reports"
             for i in range(51):
-                hooks.record_request(row.location, row.hook_id, False, {"cwd": str(root)}, f"tool{i}", {},
+                project = long_project if i == 0 else short_project
+                hooks.record_request(row.location, row.hook_id, False, {"cwd": str(project)}, f"tool{i}", {},
                                      "Approved", "All requests")
             self.assertIn("h History", screen_text(ui))
             await press("h", "Approval history")
             self.assertFalse(ui.dialog_buttons)
             self.assertIn("tool50", screen_text(ui))
+            await press("\r", "Approval details")
+            self.assertNotIn("↑↓ Review", screen_text(ui))
+            self.assertIn(str(short_project), screen_text(ui))
+            await press("\r", "Approval history")
             await press("\x1b[6~", lambda: "tool0 " in screen_text(ui))
             await press("\r", "Approval details")
             self.assertIn("↑↓ Review", screen_text(ui))
             self.assertIn("All requests", screen_text(ui))
             self.assertIn("Decision", screen_text(ui))
+            self.assertNotIn("reports", screen_text(ui))
             await press("\x1b[B" * 10, lambda: "Project" in screen_text(ui))
+            self.assertIn("reports", screen_text(ui))
             await press("\r", "Approval history")
             await press("\x1b[5~", lambda: "tool50" in screen_text(ui))
             await press("\x1b", lambda: not ui.working)
@@ -685,7 +699,7 @@ class TerminalFlowTests(unittest.TestCase):
 
             def walk(*args, progress, **kwargs):
                 progress.update(root / "project")
-                if not progress.cancelled.wait(3):
+                if not progress.cancelled.wait(10):
                     raise RuntimeError("Expected cancellation")
                 progress.update(root / "next")
                 yield root, []
@@ -785,7 +799,7 @@ class TerminalFlowTests(unittest.TestCase):
             def walk(directory, *, progress, **kwargs):
                 scans.append(progress)
                 if len(scans) == 1:
-                    if not progress.cancelled.wait(3):
+                    if not progress.cancelled.wait(10):
                         raise RuntimeError("Old scan still running")
                     progress.check_cancelled()
                 yield from original(directory, progress=progress, **kwargs)
