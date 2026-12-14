@@ -156,6 +156,23 @@ class ManagementTests(unittest.TestCase):
         db.close()
         self.assertEqual(hooks.read_history(row)[1], 15)
 
+    def test_history_reopen_preserves_binary_index_and_allows_clear(self):
+        self.cli("install", ".")
+        loc = hooks.HookLocation(hooks.CODEX, "project", self.project / ".codex")
+        row = hooks.inspect_hook(loc)
+        # The last byte of this timestamp in the time index is 0x1a (DOS EOF).
+        with mock.patch.object(time, "time", return_value=float.fromhex("0x1.900000000001ap+30")):
+            hooks.record_request(loc, row.hook_id, False, {}, "test", {}, "Approved", "All requests")
+            path = hooks.data_dir() / "history.db"
+            before = path.read_bytes()
+            with mock.patch.object(os, "open", wraps=os.open) as raw_open:
+                self.assertEqual(hooks.read_history(row)[1], 1)
+                raw_open.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(hooks.clear_history(row), 1)
+            with hooks.history_database(7) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_unreadable_state_and_broken_database(self):
         self.cli("install", ".")
         loc = hooks.HookLocation(hooks.CODEX, "project", self.project / ".codex")

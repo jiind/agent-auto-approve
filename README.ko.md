@@ -21,7 +21,7 @@ uv tool install agent-auto-approve
 릴리스의 **Assets**에서 wheel 파일(`.whl`)을 다운로드합니다. 다운로드한 폴더에서 아래 명령을 실행하고, 다른 버전을 받았다면 파일명을 바꿉니다. [GitHub Releases](https://github.com/jiind/agent-auto-approve/releases/latest)
 
 ```sh
-uv tool install ./agent_auto_approve-0.1.3-py3-none-any.whl
+uv tool install ./agent_auto_approve-0.2.0-py3-none-any.whl
 ```
 
 설치가 끝나면 명령이 실행되는지 확인합니다.

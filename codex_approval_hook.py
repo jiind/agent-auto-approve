@@ -713,15 +713,25 @@ def history_database(days, *, recording=False):
     directory = data_dir()
     directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / "history.db"
+    # Only SQLite may reopen the database. A separate descriptor can drop
+    # process locks on POSIX or alter a trailing text EOF marker on Windows.
+    if not path.exists():
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+        try:
+            descriptor = os.open(path, flags, 0o600)
+        except FileExistsError:
+            pass  # Another hook created it first.
+        else:
+            os.close(descriptor)
     if path.is_symlink():
         raise ValueError(f"History database is a symlink: {path}")
-    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    os.close(descriptor)
     try:
-        db = sqlite3.connect(str(path), timeout=0.25 if recording else 2)
+        db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0.25 if recording else 2)
         try:
             db.row_factory = sqlite3.Row
             with db:
+                # Serialize schema setup and expiration with the pending operation.
+                db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, hook TEXT NOT NULL, ts REAL NOT NULL,
                     project TEXT, mode TEXT, tool TEXT, decision TEXT, reason TEXT, details TEXT)""")
