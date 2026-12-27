@@ -2,7 +2,15 @@
 
 [English](README.md) · **한국어**
 
-`agent-auto-approve`는 Codex CLI, Claude Code, Antigravity CLI의 도구 승인 훅을 관리하는 터미널 앱과 Python CLI입니다. 프로젝트별 또는 전역으로 등록할 수 있습니다. Codex와 Claude Code는 새 세션 하나에 적용할 수도 있습니다.
+**코딩 에이전트가 같은 도구를 쓸 때마다 승인을 요청해 작업이 자주 끊기나요?**
+
+`agent-auto-approve`는 사용자가 정한 범위 안에서 Codex CLI, Claude Code, Antigravity CLI의 도구 사용 요청을 자동으로 승인합니다.
+
+- **작업 폴더로 제한** — 대상 경로가 작업 폴더 안에 있을 때만 자동 승인합니다. 경로를 확인할 수 없으면 에이전트의 기본 승인 절차를 따릅니다.
+- **프로젝트별 또는 전역 설정** — 한 프로젝트에만 적용하거나 사용자 계정 전체에 적용할 수 있습니다.
+- **한 세션만 자동 승인** — Codex나 Claude Code에서 세션이 끝나면 사라지는 임시 훅을 사용합니다.
+- **일시정지와 재개** — 터미널 앱이나 CLI에서 설정을 유지한 채 훅을 잠시 끄고 다시 켤 수 있습니다.
+- **승인 내역** — 훅별로 자동 승인한 요청과 에이전트에 처리를 맡긴 요청을 확인할 수 있습니다.
 
 ![Codex, Claude Code, Antigravity CLI의 활성·일시정지된 훅 목록에서 design-system 프로젝트의 Codex 훅을 선택한 화면](docs/images/hooks.png)
 
@@ -23,7 +31,7 @@ uv tool install agent-auto-approve
 릴리스의 **Assets**에서 wheel 파일(`.whl`)을 다운로드합니다. 다운로드한 폴더에서 아래 명령을 실행하고, 다른 버전을 받았다면 파일명을 바꿉니다. [GitHub Releases](https://github.com/jiind/agent-auto-approve/releases/latest)
 
 ```sh
-uv tool install ./agent_auto_approve-0.2.0-py3-none-any.whl
+uv tool install ./agent_auto_approve-0.2.1-py3-none-any.whl
 ```
 
 설치가 끝나면 명령이 실행되는지 확인합니다.

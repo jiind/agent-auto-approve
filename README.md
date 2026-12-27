@@ -2,7 +2,15 @@
 
 **English** · [한국어](https://github.com/jiind/agent-auto-approve/blob/main/README.ko.md)
 
-`agent-auto-approve` is a terminal app and Python CLI for managing tool approval hooks for Codex CLI, Claude Code, and Antigravity CLI. You can register hooks for a project or for your user account. With Codex and Claude Code, you can also apply a hook to a single new session.
+**Tired of approving the same tool requests over and over?**
+
+`agent-auto-approve` keeps Codex CLI, Claude Code, and Antigravity CLI working by automatically approving tool requests within the scope you choose.
+
+- **Workspace only** — Limit auto-approval to requests with verified paths inside your workspace.
+- **Project or global** — Enable auto-approval for one project or across your user account.
+- **Single session** — Run Codex or Claude Code with a temporary hook that lasts for one session.
+- **Pause and resume** — Pause a hook from the terminal app or CLI and resume it with the same settings.
+- **Approval history** — See which requests each hook approved and which it passed back to the agent.
 
 ![Active and paused hooks for Codex, Claude Code, and Antigravity CLI in the terminal, with the design-system project selected.](https://raw.githubusercontent.com/jiind/agent-auto-approve/main/docs/images/hooks.png)
 
@@ -23,7 +31,7 @@ uv tool install agent-auto-approve
 Download the wheel (`.whl`) from the release's **Assets**. Run the command below in your download directory and substitute the filename if you downloaded a different version. [GitHub Releases](https://github.com/jiind/agent-auto-approve/releases/latest)
 
 ```sh
-uv tool install ./agent_auto_approve-0.2.0-py3-none-any.whl
+uv tool install ./agent_auto_approve-0.2.1-py3-none-any.whl
 ```
 
 Check that the CLI runs after installation.
